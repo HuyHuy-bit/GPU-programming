@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>          // printf
 #include <stdlib.h>         // malloc, free, rand
 #include <cuda_runtime.h>   // cudaMalloc, cudaMemcpy, ... (nvcc adds it anyway, but be explicit)
@@ -35,8 +36,8 @@ __global__ void mat_mul_kernel(float *d_A_ptr, float *d_B_ptr, float *d_C_ptr, i
     __shared__ float sh_B[tiles_A_cols][tiles_B_cols];
 
     float value[COARSE_FACTOR_Y][COARSE_FACTOR_X] = {0.0f};
-    float register_A[COARSE_FACTOR_X] = {0.0f};
-    float register_B[COARSE_FACTOR_Y] = {0.0f};
+    float register_A[COARSE_FACTOR_Y] = {0.0f};
+    float register_B[COARSE_FACTOR_X] = {0.0f};
 
     const int phases = ceil((float)A_n_cols/tiles_A_cols);
 
@@ -118,6 +119,7 @@ int main()
     cudaMalloc((void**)&d_A, M*K*sizeof(float));
     cudaMalloc((void**)&d_B, K*N*sizeof(float));
     cudaMalloc((void**)&d_C, M*N*sizeof(float));
+    cudaMemset(d_C, 0, M*N*sizeof(float));
 
     // 4. Copy inputs CPU -> GPU
     cudaMemcpy(d_A, h_A, M*K*sizeof(float), cudaMemcpyHostToDevice);
