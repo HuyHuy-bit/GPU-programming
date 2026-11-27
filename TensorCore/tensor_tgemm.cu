@@ -32,10 +32,14 @@ __global__ void tensor_mat_mul_kernel(half *d_A_ptr, half *d_B_ptr, float *d_C_p
     __shared__ __align__(32) half sh_A[BLOCK_M][BLOCK_K];
     __shared__ __align__(32) half sh_B[BLOCK_K][BLOCK_N];
 
-    const int A_view_ty = tx / BLOCK_K, A_view_tx = tx % BLOCK_K;
-    const int stride_A  = THREADS / BLOCK_K;
-    const int stride_B  = THREADS / BLOCK_N;
-    const int B_view_ty = tx / BLOCK_N, B_view_tx = tx % BLOCK_N;
+    static_assert(BLOCK_K % 8 == 0 && BLOCK_N % 8 == 0);
+    static_assert(BLOCK_K * BLOCK_N / 8 == THREADS);
+    static_assert(BLOCK_M * BLOCK_K / 8 == THREADS);
+
+    const int A_view_ty = tx / (BLOCK_K / 8);
+    const int A_view_tx = tx % (BLOCK_K / 8);
+    const int B_view_ty = tx / (BLOCK_N / 8);
+    const int B_view_tx = tx % (BLOCK_N / 8);
 
     nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, WMMA_M, WMMA_N, WMMA_K, half, nvcuda::wmma::row_major> a_frag[WARP_TILES_M];
     nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, WMMA_M, WMMA_N, WMMA_K, half, nvcuda::wmma::row_major> b_frag[WARP_TILES_N];
@@ -48,10 +52,10 @@ __global__ void tensor_mat_mul_kernel(half *d_A_ptr, half *d_B_ptr, float *d_C_p
     for (int k = 0; k < A_n_cols; k += BLOCK_K) 
     {
         //global -> shared
-        for (int off = 0; off < BLOCK_M; off += stride_A)
-            sh_A[off + A_view_ty][A_view_tx] = d_A_ptr[(block_row + off + A_view_ty) * A_n_cols + (k + A_view_tx)];
-        for (int off = 0; off < BLOCK_K; off += stride_B)
-            sh_B[off + B_view_ty][B_view_tx] = d_B_ptr[(k + off + B_view_ty) * C_n_cols + (block_col + B_view_tx)];
+        *reinterpret_cast<float4*>(&sh_A[A_view_ty][A_view_tx*8]) =
+            *reinterpret_cast<const float4*>(&d_A_ptr[(block_row + A_view_ty) * A_n_cols + (k + A_view_tx*8)]);
+        *reinterpret_cast<float4*>(&sh_B[B_view_ty][B_view_tx*8]) =
+            *reinterpret_cast<const float4*>(&d_B_ptr[(k + B_view_ty) * C_n_cols + (block_col + B_view_tx*8)]);
         __syncthreads();
 
         for (int i = 0; i < WARP_TILES_M; i++)
