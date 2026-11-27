@@ -1,0 +1,72 @@
+#pragma once
+namespace v3 {
+
+#define COARSE_FACTOR 8
+#define tiles_A_rows 64
+#define tiles_A_cols 8
+#define tiles_B_cols 64
+
+__global__ void mat_mul_kernel(float *d_A_ptr, float *d_B_ptr, float *d_C_ptr, int C_n_rows, int C_n_cols, int A_n_cols)
+{
+    const int by = blockIdx.y;
+    const int bx = blockIdx.x;
+    const int tx = threadIdx.x;
+    const int A_view_ty = tx/tiles_A_cols;
+    const int A_view_tx = tx % tiles_A_cols;
+    
+    const int B_view_ty = tx/tiles_B_cols;
+    const int B_view_tx = tx % tiles_B_cols;
+    const int row = tiles_A_rows*by + COARSE_FACTOR * (tx/tiles_B_cols);
+    const int col = tiles_B_cols*bx + (tx % tiles_B_cols);
+
+    __shared__ float sh_A[tiles_A_rows][tiles_A_cols];
+    __shared__ float sh_B[tiles_A_cols][tiles_B_cols];
+
+    const int phases = ceil((float)A_n_cols/tiles_A_cols);
+
+    float value[COARSE_FACTOR] = {0.0f};
+    for (int phase = 0; phase < phases; phase++)
+    {
+        if((by * tiles_A_rows + A_view_ty < C_n_rows) && ((phase * tiles_A_cols + A_view_tx) < A_n_cols))
+            sh_A[A_view_ty][A_view_tx] = d_A_ptr[(by*tiles_A_rows + A_view_ty)*A_n_cols + (phase*tiles_A_cols + A_view_tx)];
+        else{
+            sh_A[A_view_ty][A_view_tx] = 0.0f;
+        }
+        if (((phase * tiles_A_cols + B_view_ty) < A_n_cols) && (bx*tiles_B_cols + B_view_tx < C_n_cols))
+        {
+            sh_B[B_view_ty][B_view_tx] = d_B_ptr[(phase*tiles_A_cols + B_view_ty)*C_n_cols + (bx*tiles_B_cols + B_view_tx)];
+        }
+        else{
+            sh_B[B_view_ty][B_view_tx] = 0.0f;
+        }
+        __syncthreads();
+
+        for(int k = 0; k < tiles_A_cols; k++)
+        {
+            float B_val_register = sh_B[k][B_view_tx];
+            for (int c = 0; c < COARSE_FACTOR; c++)
+            {
+                value[c] += sh_A[B_view_ty*COARSE_FACTOR+c][k] * B_val_register;  
+            }
+        }
+        __syncthreads();
+    }
+
+    for (int c = 0; c < COARSE_FACTOR; ++c)
+  {
+    if ((row+c < C_n_rows) && (col < C_n_cols))
+      d_C_ptr[(row+c)*C_n_cols + (col)] = 1*value[c] + 0*d_C_ptr[(row+c)*C_n_cols + (col)];
+  } 
+}
+
+void mat_mul_test(float *d_A_ptr, float *d_B_ptr, float *d_C_ptr, int C_n_rows, int C_n_cols, int A_n_cols)
+{
+    dim3 block(tiles_A_rows*tiles_B_cols/COARSE_FACTOR);
+    dim3 dim_grid(ceil(C_n_cols/(float)(tiles_B_cols)), ceil(C_n_rows/(float)(tiles_A_rows)));
+    mat_mul_kernel<<<dim_grid, block>>>(d_A_ptr, d_B_ptr, d_C_ptr, C_n_rows, C_n_cols, A_n_cols);
+}
+} // namespace v3
+#undef COARSE_FACTOR
+#undef tiles_A_rows
+#undef tiles_A_cols
+#undef tiles_B_cols

@@ -1,0 +1,2 @@
+name,cc,sms,clock_mhz,fp32_cores_per_sm,peak_fp32_gflops,dram_bw_gbs
+NVIDIA GeForce RTX 5060 Laptop GPU,12.0,26,1785,128,11881.0,384.0

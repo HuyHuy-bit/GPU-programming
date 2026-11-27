@@ -14,7 +14,6 @@ using namespace nvcuda;
 #define BLOCK_K 16
 #define THREADS 128
 
-// WMMA fragment dimensions
 const int WMMA_M = 16;
 const int WMMA_N = 16;
 const int WMMA_K = 16;
@@ -51,7 +50,7 @@ __global__ void tensor_mat_mul_kernel(half *d_A_ptr, half *d_B_ptr, float *d_C_p
 
     for (int k = 0; k < A_n_cols; k += BLOCK_K) 
     {
-        //global -> shared
+        // Each float4 load copies eight FP16 values.
         *reinterpret_cast<float4*>(&sh_A[A_view_ty][A_view_tx*8]) =
             *reinterpret_cast<const float4*>(&d_A_ptr[(block_row + A_view_ty) * A_n_cols + (k + A_view_tx*8)]);
         *reinterpret_cast<float4*>(&sh_B[B_view_ty][B_view_tx*8]) =
@@ -80,7 +79,6 @@ __global__ void tensor_mat_mul_kernel(half *d_A_ptr, half *d_B_ptr, float *d_C_p
 
 void naive_tensor_tgemm(half *d_A_ptr, half *d_B_ptr, float *d_C_ptr, int C_n_rows, int C_n_cols, int A_n_cols)
 {
-    // Kernel execution
     dim3 dim_block(THREADS);
     dim3 dim_grid(C_n_rows / BLOCK_M, C_n_cols / BLOCK_N);
     tensor_mat_mul_kernel<<<dim_grid, dim_block>>>(d_A_ptr, d_B_ptr, d_C_ptr, C_n_rows, C_n_cols, A_n_cols);
@@ -88,23 +86,24 @@ void naive_tensor_tgemm(half *d_A_ptr, half *d_B_ptr, float *d_C_ptr, int C_n_ro
 
 int main()
 {
-    const int M = 256, K = 128, N = 192;   // NEW: multiples of 16
+    // The kernel requires full 64 x 64 output tiles and K divisible by 16.
+    const int M = 256, K = 128, N = 192;
 
     float *h_A = (float*)malloc(M*K*sizeof(float));
     float *h_B = (float*)malloc(K*N*sizeof(float));
     float *h_C = (float*)malloc(M*N*sizeof(float));
-    half  *h_A_half = (half*)malloc(M*K*sizeof(half));   // NEW
-    half  *h_B_half = (half*)malloc(K*N*sizeof(half));   // NEW
+    half  *h_A_half = (half*)malloc(M*K*sizeof(half));
+    half  *h_B_half = (half*)malloc(K*N*sizeof(half));
 
-    for (int i = 0; i < M*K; i++) { h_A[i] = rand()/(float)RAND_MAX; h_A_half[i] = __float2half(h_A[i]); }  // NEW
-    for (int i = 0; i < K*N; i++) { h_B[i] = rand()/(float)RAND_MAX; h_B_half[i] = __float2half(h_B[i]); }  // NEW
+    for (int i = 0; i < M*K; i++) { h_A[i] = rand()/(float)RAND_MAX; h_A_half[i] = __float2half(h_A[i]); }
+    for (int i = 0; i < K*N; i++) { h_B[i] = rand()/(float)RAND_MAX; h_B_half[i] = __float2half(h_B[i]); }
 
-    half *d_A, *d_B; float *d_C;                          // NEW: A, B are half
+    half *d_A, *d_B; float *d_C;
     cudaMalloc((void**)&d_A, M*K*sizeof(half));
     cudaMalloc((void**)&d_B, K*N*sizeof(half));
     cudaMalloc((void**)&d_C, M*N*sizeof(float));
 
-    cudaMemcpy(d_A, h_A_half, M*K*sizeof(half), cudaMemcpyHostToDevice);  // NEW: copy the half arrays
+    cudaMemcpy(d_A, h_A_half, M*K*sizeof(half), cudaMemcpyHostToDevice);
     cudaMemcpy(d_B, h_B_half, K*N*sizeof(half), cudaMemcpyHostToDevice);
 
     naive_tensor_tgemm(d_A, d_B, d_C, M, N, K);
@@ -114,14 +113,15 @@ int main()
 
     cudaMemcpy(h_C, d_C, M*N*sizeof(float), cudaMemcpyDeviceToHost);
 
+    // Use the same FP16-rounded inputs for the CPU reference.
     int errors = 0;
     for (int r = 0; r < M; r++)
         for (int c = 0; c < N; c++)
         {
             float expected = 0;
-            for (int k = 0; k < K; k++)   // NEW: use the rounded values the GPU saw
+            for (int k = 0; k < K; k++)
                 expected += __half2float(h_A_half[r*K + k]) * __half2float(h_B_half[k*N + c]);
-            if (fabsf(expected - h_C[r*N + c]) > 1e-2f * fabsf(expected)) errors++;  // NEW: relative tolerance
+            if (fabsf(expected - h_C[r*N + c]) > 1e-2f * fabsf(expected)) errors++;
         }
     printf(errors == 0 ? "PASSED\n" : "FAILED: %d wrong elements\n", errors);
 
